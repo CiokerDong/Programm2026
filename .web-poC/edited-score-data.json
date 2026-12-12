@@ -1,0 +1,7 @@
+{
+  "assistantStaff": "Annotation",
+  "annotations": [
+    { "type": "note", "x": 100, "y": 120, "digit": null },
+    { "type": "digit", "x": 140, "y": 140, "digit": "5" }
+  ]
+}

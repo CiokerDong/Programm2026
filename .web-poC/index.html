@@ -1,0 +1,75 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <title>乐谱组件小型验证</title>
+  <style>
+    body { font-family: Segoe UI, sans-serif; margin: 24px; }
+    #toolbar { display: flex; gap: 8px; align-items: center; margin-bottom: 12px; }
+    #sheetWrap { position: relative; border: 1px solid #bbb; min-height: 320px; background: white; }
+    #sheet { min-height: 320px; }
+    .marker { position: absolute; z-index: 10; transform: translate(-50%, -50%); pointer-events: none; }
+    .note-marker { width: 18px; height: 18px; border: 3px solid #d22; border-radius: 50%; background: rgba(255,255,255,.35); }
+    .digit-marker { min-width: 20px; height: 20px; border: 2px solid #174ea6; border-radius: 50%; background: #fff; text-align: center; line-height: 20px; font-weight: 700; }
+    #status { color: #444; margin-top: 8px; }
+  </style>
+</head>
+<body>
+  <h1>乐谱组件小型验证</h1>
+  <div id="toolbar">
+    <input id="file" type="file" accept=".musicxml,.xml,text/xml" />
+    <button id="staff">添加标注</button>
+    <button id="note">标注音符模式</button>
+    <button id="digit">标注数字模式</button>
+    <button id="export">导出编辑数据</button>
+  </div>
+  <div id="sheetWrap"><div id="sheet"></div></div>
+  <pre id="status">等待上传 MusicXML</pre>
+
+  <script src="https://cdn.jsdelivr.net/npm/opensheetmusicdisplay@1.9.2/build/opensheetmusicdisplay.min.js"></script>
+  <script>
+    let osmd, mode = null, staffAdded = false;
+    const annotations = [];
+    const status = document.getElementById('status');
+
+    document.getElementById('file').addEventListener('change', async (event) => {
+      const file = event.target.files[0];
+      if (!file) return;
+      const xml = await file.text();
+      if (!osmd) osmd = new opensheetmusicdisplay.OpenSheetMusicDisplay('sheet', { drawTitle: true });
+      await osmd.load(xml);
+      osmd.render();
+      status.textContent = `已显示：${file.name}`;
+    });
+
+    document.getElementById('staff').onclick = () => {
+      staffAdded = true;
+      status.textContent = '已在编辑模型中添加谱表 Annotation（当前为 PoC 数据模型，不是乐谱原生谱表对象）';
+    };
+    document.getElementById('note').onclick = () => mode = 'note';
+    document.getElementById('digit').onclick = () => mode = 'digit';
+
+    document.getElementById('sheetWrap').addEventListener('click', (event) => {
+      if (!mode) return;
+      const rect = document.getElementById('sheetWrap').getBoundingClientRect();
+      const x = event.clientX - rect.left;
+      const y = event.clientY - rect.top;
+      const marker = document.createElement('div');
+      marker.className = `marker ${mode === 'note' ? 'note-marker' : 'digit-marker'}`;
+      if (mode === 'digit') marker.textContent = '5';
+      marker.style.left = x + 'px'; marker.style.top = y + 'px';
+      document.getElementById('sheetWrap').appendChild(marker);
+      annotations.push({ type: mode, x, y, digit: mode === 'digit' ? '5' : null });
+      status.textContent = `已添加${mode === 'note' ? '音符标记' : '数字 5'}；共 ${annotations.length} 项`;
+    });
+
+    document.getElementById('export').onclick = () => {
+      const data = { assistantStaff: staffAdded ? 'Annotation' : null, annotations };
+      const blob = new Blob([JSON.stringify(data, null, 2)], {type: 'application/json'});
+      const a = document.createElement('a');
+      a.href = URL.createObjectURL(blob); a.download = 'edited-score-data.json'; a.click();
+      status.textContent = '已导出编辑数据 JSON';
+    };
+  </script>
+</body>
+</html>

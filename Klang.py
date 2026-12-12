@@ -389,8 +389,6 @@ def Beurteilung_dissonanten_Klangs2(Objekt,Vollständigung=None,Anfang=None,Gren
 #die Reine-Oktave-Intervall beibehalten
     if len(Alle_Akkordtöne) == 2 and interval.Interval(Alle_Akkordtöne[0], Alle_Akkordtöne[1]).simpleName =='P1':
         Akkordtöne=Alle_Akkordtöne
-    
-
     result['Umkehrung'] = Umkehrung
     result['chord'] = Akkord
     result['qualität'] = Qualität
@@ -782,7 +780,6 @@ def Bezifferung_Generalbass(Akkordsinformation,Dissonanz=None,Intervallname=None
     }
     
     Akkord=Akkordsinformation['Objekt']
-
     if not isinstance(Akkord, chord.Chord):
         raise TypeError
 

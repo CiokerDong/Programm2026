@@ -1,0 +1,12 @@
+{
+  "name": "programm2026-node-verification",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Minimal project for verifying the local Node.js and npm installation.",
+  "scripts": {
+    "verify": "node index.js"
+  },
+  "engines": {
+    "node": ">=24 <25"
+  }
+}
