@@ -49,4 +49,8 @@
 - 已新增 `app/components/LyricEditor.vue`，文本标注输入框与键盘事件已从 `app.vue` 分离。
 - 已新增 `app/types/annotation.ts`，集中声明音符、选择区域和时值类型。
 - 已新增 `app/utils/duration.ts`，集中声明时值换算和休止符时值推断工具。
-- 当前业务逻辑仍集中在 `app.vue`，后续继续按方案拆分 Verovio、选择高亮和乐谱编辑状态。
+- 已实现第二阶段拆分。模块导航见仓库根目录 PROJECT.md。
+
+## 浏览器回归测试
+
+在本目录运行 `npm ci` 和 `npm run build`，然后用 `PORT=3333 node .output/server/index.mjs` 启动生产版。在装有 Python Playwright 和 Chromium 的环境中，另开终端进入同一目录运行 `python tests/editor.py`。可用 `EDITOR_URL` 指定本地实例。测试只使用仓库示例谱，按操作顺序将导出的 JSON 写到标准输出，便于跨版本比较。

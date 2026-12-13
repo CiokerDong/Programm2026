@@ -96,7 +96,7 @@
 Hauptprogramm.ipynb       主分析 Notebook
 *.py                      现有音乐分析模块
 .web-poC-nuxt/            Nuxt + Verovio 技术验证项目
-  app/app.vue             乐谱渲染与键盘编辑验证页面
+  app/app.vue             挂载 ScoreEditor 的应用入口
   public/sample.musicxml  验证用示例乐谱
   bridge_to_music21.py    JSON 到 music21 的小型桥接验证
   POC.md                  验证范围和已知限制
@@ -147,4 +147,6 @@ npm run build
 - `.web-poC-nuxt/app/components/LyricEditor.vue`：文本标注输入和快捷键组件。
 - `.web-poC-nuxt/app/types/annotation.ts`：注释音符和选择状态共享类型。
 - `.web-poC-nuxt/app/utils/duration.ts`：时值换算与休止符时值推断工具。
-- 当前乐谱渲染、编辑逻辑和多数页面交互仍暂留 `app.vue`，后续继续拆分。
+- 已实现：`app/components` 负责工具栏、状态栏、乐谱与歌词界面，`app/composables/useScoreEditor.ts` 组装操作。
+- `app/editor/state.ts` 创建实例状态，同目录按渲染、文件、选区、输入及编辑操作拆分。
+- `app/core` 处理 MusicXML 谱表、音符、休止符和音高，不依赖 Vue。
