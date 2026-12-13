@@ -141,3 +141,10 @@ npm run build
 - 音符选择、节奏、变音和连线的完整编辑规则。
 - 正式启动、测试、格式化和静态检查命令。
 - 测试乐谱、审核基准、容差和同步处理阈值。
+
+### 当前拆分进展
+
+- `.web-poC-nuxt/app/components/LyricEditor.vue`：文本标注输入和快捷键组件。
+- `.web-poC-nuxt/app/types/annotation.ts`：注释音符和选择状态共享类型。
+- `.web-poC-nuxt/app/utils/duration.ts`：时值换算与休止符时值推断工具。
+- 当前乐谱渲染、编辑逻辑和多数页面交互仍暂留 `app.vue`，后续继续拆分。

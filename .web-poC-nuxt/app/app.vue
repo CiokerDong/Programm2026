@@ -1,15 +1,22 @@
 <script setup lang="ts">
 import { nextTick, onBeforeUnmount, onMounted, ref } from 'vue'
+import LyricEditor from './components/LyricEditor.vue'
+import type {
+  AnnotationElement,
+  AnnotationNote,
+  NoteDuration,
+  SelectionMode,
+} from './types/annotation'
 
 const svg = ref('')
-const status = ref('等待上传 MusicXML')
+const status = ref('')
 const rawXml = ref('')
 const mode = ref<'note' | null>(null)
 const assistantStaff = ref(false)
 let toolkit: any = null
 const clefType = ref<'treble' | 'bass'>('bass')
 const notePitch = ref('C4')
-const noteDuration = ref<'whole' | 'half' | 'quarter' | 'eighth'>('quarter')
+const noteDuration = ref<NoteDuration>('quarter')
 const accidental = ref<-2 | -1 | 0 | 1 | 2>(0)
 const dotted = ref(false)
 const tiePending = ref(false)
@@ -17,35 +24,14 @@ const caretMeasure = ref(0)
 const caretRatio = ref(0)
 const naturalSign = ref(false)
 const clefSelected = ref(false)
-
-interface AnnotationNote {
-  measureIndex: number
-  ratio: number
-  step: string
-  octave: number
-  alter: number
-  durationUnits: number
-  durationType: typeof noteDuration.value
-  dotted: boolean
-  tieStart?: boolean
-  tieStop?: boolean
-  naturalSign?: boolean
-}
-
-interface AnnotationElement {
-  kind: 'note' | 'rest'
-  measureIndex: number
-  ratio: number
-  durationUnits: number
-  note?: AnnotationNote
-}
+const lyricEditing = ref(false)
+const lyricDraft = ref('')
+const lyricInput = ref<{ focus: () => void; select: () => void } | null>(null)
 
 const annotationNotes = ref<AnnotationNote[]>([])
 const selectedAnnotationNote = ref<AnnotationNote | null>(null)
 const selectedAnnotationElement = ref<AnnotationElement | null>(null)
 const selectedHighlight = ref<{ left: number; top: number; width: number; height: number } | null>(null)
-
-type SelectionMode = 'none' | 'single' | 'range'
 
 const selectionMode = ref<SelectionMode>('none')
 const rangeAnchor = ref<AnnotationElement | null>(null)
@@ -411,7 +397,7 @@ async function changeAnnotationClef(event: Event) {
   await applyAnnotationClef(select.value === 'bass' ? 'bass' : 'treble')
 }
 
-function addRestMeasureContent(measure: Element, xml: Document, create: (name: string) => Element, duration: number) {
+function addRestMeasureContent(measure: Element, xml: Document, create: (name: string) => Element, duration: number, divisions = 1, durationType?: typeof noteDuration.value, dotted = false) {
   const rest = create('note')
   const restElement = create('rest')
   rest.appendChild(restElement)
@@ -421,10 +407,45 @@ function addRestMeasureContent(measure: Element, xml: Document, create: (name: s
   const voice = create('voice')
   voice.textContent = '1'
   rest.appendChild(voice)
+
+  if (!durationType) {
+    const candidates: Array<typeof noteDuration.value> = ['whole', 'half', 'quarter', 'eighth']
+    const candidateUnits: Record<typeof noteDuration.value, number> = {
+      whole: divisions * 4,
+      half: divisions * 2,
+      quarter: divisions,
+      eighth: divisions / 2,
+    }
+
+    for (const candidate of candidates) {
+      const candidateDuration = candidateUnits[candidate]
+      if (candidateDuration > 0 && Math.abs(duration - candidateDuration) < 0.001) {
+        durationType = candidate
+        dotted = false
+        break
+      }
+      if (candidateDuration > 0 && Math.abs(duration - candidateDuration * 1.5) < 0.001) {
+        durationType = candidate
+        dotted = true
+        break
+      }
+    }
+  }
+
   const type = create('type')
-  type.textContent = duration >= 4 ? 'whole' : duration >= 2 ? 'half' : duration >= 1 ? 'quarter' : 'eighth'
+  type.textContent = durationType ?? (duration >= divisions * 2 ? 'half' : duration >= divisions ? 'quarter' : 'eighth')
   rest.appendChild(type)
+  if (dotted) rest.appendChild(create('dot'))
   measure.appendChild(rest)
+}
+
+function appendLyric(note: Element, lyricText: string | undefined, create: (name: string) => Element) {
+  if (!lyricText) return
+  const lyric = create('lyric')
+  const text = create('text')
+  text.textContent = lyricText
+  lyric.appendChild(text)
+  note.appendChild(lyric)
 }
 
 async function addRealAnnotationNote(measureIndex: number, positionRatio: number) {
@@ -476,6 +497,10 @@ async function addRealAnnotationNote(measureIndex: number, positionRatio: number
     if (!step || !octaveText) throw new Error('音高格式无效')
     const octave = Number(octaveText)
 
+    const existingRecord = annotationNotes.value.find(note =>
+      note.measureIndex === measureIndex &&
+      Math.abs(note.ratio - startUnits / measureDuration) < 0.001,
+    )
     const record: AnnotationNote = {
       measureIndex,
       ratio: startUnits / measureDuration,
@@ -486,6 +511,7 @@ async function addRealAnnotationNote(measureIndex: number, positionRatio: number
       durationType: noteDuration.value,
       dotted: dotted.value,
       naturalSign: naturalSign.value,
+      lyricText: existingRecord?.lyricText,
     }
 
     if (tiePending.value) {
@@ -619,6 +645,7 @@ async function addRealAnnotationNote(measureIndex: number, positionRatio: number
         note.appendChild(tieNotations)
       }
 
+      appendLyric(note, noteRecord.lyricText, create)
       measure.appendChild(note)
       cursor = noteStart + noteRecord.durationUnits
     }
@@ -722,6 +749,12 @@ function handleKeydown(event: KeyboardEvent) {
   const target = event.target as HTMLElement | null
   if (target?.matches('input, select, textarea')) return
   if (!assistantStaff.value) return
+
+  if (event.ctrlKey && event.code === 'KeyL') {
+    event.preventDefault()
+    void startLyricEditing()
+    return
+  }
 
   if (event.key === 'Escape') {
     event.preventDefault()
@@ -982,11 +1015,36 @@ async function removeAnnotationNote() {
       .filter(note => note.measureIndex === caretMeasure.value)
       .sort((a, b) => a.ratio - b.ratio)
 
+    const targetStart = Math.round(target.ratio * measureDuration)
+    const targetEnd = targetStart + target.durationUnits
+    let targetRestAdded = false
     let cursor = 0
+
     for (const noteRecord of remaining) {
       const noteStart = Math.round(noteRecord.ratio * measureDuration)
+
       if (noteStart > cursor) {
-        addRestMeasureContent(measure, xml, create, noteStart - cursor)
+        if (!targetRestAdded && targetStart >= cursor && targetStart < noteStart) {
+          if (targetStart > cursor) {
+            addRestMeasureContent(measure, xml, create, targetStart - cursor, divisions)
+            cursor = targetStart
+          }
+          addRestMeasureContent(
+            measure,
+            xml,
+            create,
+            target.durationUnits,
+            divisions,
+            target.durationType,
+            target.dotted,
+          )
+          targetRestAdded = true
+          cursor = targetEnd
+        }
+
+        if (noteStart > cursor) {
+          addRestMeasureContent(measure, xml, create, noteStart - cursor, divisions)
+        }
       }
 
       const note = create('note')
@@ -1062,16 +1120,30 @@ async function removeAnnotationNote() {
         note.appendChild(tieNotations)
       }
 
+      appendLyric(note, noteRecord.lyricText, create)
       measure.appendChild(note)
       cursor = noteStart + noteRecord.durationUnits
     }
 
-    if (cursor < measureDuration) {
-      addRestMeasureContent(measure, xml, create, measureDuration - cursor)
+    if (!targetRestAdded && targetStart >= cursor && targetStart < measureDuration) {
+      if (targetStart > cursor) {
+        addRestMeasureContent(measure, xml, create, targetStart - cursor, divisions)
+      }
+      addRestMeasureContent(
+        measure,
+        xml,
+        create,
+        target.durationUnits,
+        divisions,
+        target.durationType,
+        target.dotted,
+      )
+      targetRestAdded = true
+      cursor = targetEnd
     }
 
-    if (!remaining.length) {
-      addRestMeasureContent(measure, xml, create, measureDuration)
+    if (cursor < measureDuration) {
+      addRestMeasureContent(measure, xml, create, measureDuration - cursor, divisions)
     }
 
     rawXml.value = new XMLSerializer().serializeToString(xml)
@@ -1168,7 +1240,7 @@ async function removeSelectedRangeNotes() {
       for (const noteRecord of remaining) {
         const noteStart = Math.round(noteRecord.ratio * measureDuration)
         if (noteStart > cursor) {
-          addRestMeasureContent(measure, xml, create, noteStart - cursor)
+          addRestMeasureContent(measure, xml, create, noteStart - cursor, divisions)
         }
 
         const note = create('note')
@@ -1197,15 +1269,16 @@ async function removeSelectedRangeNotes() {
         note.appendChild(type)
         if (noteRecord.dotted) note.appendChild(create('dot'))
 
+        appendLyric(note, noteRecord.lyricText, create)
         measure.appendChild(note)
         cursor = noteStart + noteRecord.durationUnits
       }
 
       if (cursor < measureDuration) {
-        addRestMeasureContent(measure, xml, create, measureDuration - cursor)
+        addRestMeasureContent(measure, xml, create, measureDuration - cursor, divisions)
       }
       if (!remaining.length) {
-        addRestMeasureContent(measure, xml, create, measureDuration)
+        addRestMeasureContent(measure, xml, create, measureDuration, divisions)
       }
     }
 
@@ -1337,6 +1410,149 @@ function syncSelectedElement(element: AnnotationElement) {
     syncSelectedNote(element.note)
   } else {
     selectedAnnotationNote.value = null
+  }
+}
+
+async function startLyricEditing() {
+  if (selectionMode.value !== 'single' || !selectedAnnotationNote.value) {
+    status.value = '请先单独选中一个音符，再按 Ctrl+L 添加文本标注'
+    return
+  }
+
+  lyricEditing.value = true
+  lyricDraft.value = selectedAnnotationNote.value.lyricText ?? ''
+  status.value = '文本标注状态：输入内容；按空格保存并移动到下一个音符'
+  await nextTick()
+  lyricInput.value?.focus()
+  lyricInput.value?.select()
+}
+
+function stopLyricEditing(statusText = '已退出文本标注状态') {
+  lyricEditing.value = false
+  lyricDraft.value = ''
+  status.value = statusText
+}
+
+function nextAnnotationNote(current: AnnotationNote): AnnotationNote | null {
+  const notes = getSelectionSequence()
+    .filter((element): element is AnnotationElement & { note: AnnotationNote } =>
+      element.kind === 'note' && Boolean(element.note),
+    )
+    .map(element => element.note)
+  const currentIndex = notes.findIndex(note => note === current || (
+    note.measureIndex === current.measureIndex &&
+    Math.abs(note.ratio - current.ratio) < 0.001
+  ))
+  return currentIndex >= 0 ? notes[currentIndex + 1] ?? null : null
+}
+
+async function saveLyric(advance: boolean) {
+  const selected = selectedAnnotationNote.value
+  if (!selected || !rawXml.value) return
+
+  try {
+    const xml = new DOMParser().parseFromString(rawXml.value, 'application/xml')
+    if (xml.querySelector('parsererror')) throw new Error('无效的 MusicXML')
+
+    const annotationId = findAnnotationPartId(xml)
+    const annotationPart = localElements(xml, 'part')
+      .find(part => part.getAttribute('id') === annotationId)
+    if (!annotationPart) throw new Error('未找到 Annotation谱表数据')
+
+    const measure = Array.from(annotationPart.children)
+      .filter(child => child.localName === 'measure')[selected.measureIndex]
+    if (!measure) throw new Error('未找到当前音符所在小节')
+
+    const measureNotes = annotationNotes.value
+      .filter(note => note.measureIndex === selected.measureIndex)
+      .sort((a, b) => a.ratio - b.ratio)
+    const noteIndex = measureNotes.findIndex(note => note === selected || Math.abs(note.ratio - selected.ratio) < 0.001)
+    const xmlNotes = Array.from(measure.children)
+      .filter(child => child.localName === 'note' && !Array.from(child.children).some(item => item.localName === 'rest'))
+    const xmlNote = xmlNotes[noteIndex]
+    if (!xmlNote) throw new Error('MusicXML 中未找到选中的音符')
+
+    const existingLyric = Array.from(xmlNote.children).find(child => child.localName === 'lyric')
+    const text = lyricDraft.value
+    selected.lyricText = text || undefined
+
+    if (!text) {
+      if (existingLyric) xmlNote.removeChild(existingLyric)
+    } else {
+      const namespace = xml.documentElement.namespaceURI ?? undefined
+      const create = (name: string) => namespace
+        ? xml.createElementNS(namespace, name)
+        : xml.createElement(name)
+      const lyric = existingLyric ?? create('lyric')
+      let textElement = Array.from(lyric.children).find(child => child.localName === 'text')
+      if (!textElement) {
+        textElement = create('text')
+        lyric.appendChild(textElement)
+      }
+      textElement.textContent = text
+      if (!existingLyric) xmlNote.appendChild(lyric)
+    }
+
+    rawXml.value = new XMLSerializer().serializeToString(xml)
+    const nextNote = advance ? nextAnnotationNote(selected) : null
+    await renderMusicXml(rawXml.value)
+
+    if (nextNote) {
+      const nextElement: AnnotationElement = {
+        kind: 'note',
+        measureIndex: nextNote.measureIndex,
+        ratio: nextNote.ratio,
+        durationUnits: nextNote.durationUnits,
+        note: nextNote,
+      }
+      selectionMode.value = 'single'
+      rangeAnchor.value = nextElement
+      rangeFocus.value = null
+      syncSelectedElement(nextElement)
+      lyricDraft.value = nextNote.lyricText ?? ''
+      await updateSelectionHighlight(nextElement)
+      status.value = `文本“${text}”已保存；请输入下一个音符的标注`
+      await nextTick()
+      lyricInput.value?.focus()
+      lyricInput.value?.select()
+      return
+    }
+
+    const currentElement: AnnotationElement = {
+      kind: 'note',
+      measureIndex: selected.measureIndex,
+      ratio: selected.ratio,
+      durationUnits: selected.durationUnits,
+      note: selected,
+    }
+    syncSelectedElement(currentElement)
+    await updateSelectionHighlight(currentElement)
+    if (advance) {
+      stopLyricEditing(`文本“${text}”已保存；已到最后一个音符`)
+    } else {
+      status.value = `文本“${text}”已保存`
+      await nextTick()
+      lyricInput.value?.focus()
+    }
+  } catch (error) {
+    status.value = `保存文本标注失败：${error instanceof Error ? error.message : String(error)}`
+  }
+}
+
+function handleLyricKeydown(event: KeyboardEvent) {
+  if (event.key === 'Escape') {
+    event.preventDefault()
+    stopLyricEditing()
+    return
+  }
+  if (event.code === 'Space') {
+    event.preventDefault()
+    void saveLyric(true)
+    return
+  }
+  if (event.key === 'Enter') {
+    event.preventDefault()
+    void saveLyric(false)
   }
 }
 
@@ -1558,6 +1774,8 @@ function selectNearestElementFromClick(event: MouseEvent) {
 }
 
 function clearSelection(statusText = '已退出选中状态') {
+  lyricEditing.value = false
+  lyricDraft.value = ''
   selectionMode.value = 'none'
   rangeAnchor.value = null
   rangeFocus.value = null
@@ -1688,7 +1906,7 @@ async function updateRangeHighlight(anchor: AnnotationElement, focus: Annotation
   <main class="workspace">
     <header>
       <div>
-        <strong>音乐分析工作台</strong>
+        <strong>Dissonanzanalyser</strong>
         <span>Verovio 技术验证</span>
       </div>
       <div class="toolbar">
@@ -1711,8 +1929,10 @@ async function updateRangeHighlight(anchor: AnnotationElement, focus: Annotation
           <dd>{{ selectedAnnotationNote ? `${selectedAnnotationNote.step}${selectedAnnotationNote.octave}` : '未选中' }}</dd>
           <dt>选择状态</dt>
           <dd>{{ selectionMode === 'none' ? '未选中' : selectionMode === 'single' ? '选中' : '全选' }}</dd>
+          <dt>文本标注</dt>
+          <dd>{{ lyricEditing ? '输入中' : '未启用' }}</dd>
         </dl>
-        <button class="secondary" @click="loadSample">加载示例乐谱</button>
+        <button class="secondary" @click="loadSample">加载乐谱</button>
         <p>{{ status }}</p>
       </aside>
 
@@ -1729,6 +1949,16 @@ async function updateRangeHighlight(anchor: AnnotationElement, focus: Annotation
             height: `${selectedHighlight.height}px`,
           }"
         />
+        <LyricEditor
+          v-if="lyricEditing && selectedHighlight"
+          ref="lyricInput"
+          v-model="lyricDraft"
+          :left="selectedHighlight.left"
+          :top="selectedHighlight.top + selectedHighlight.height + 8"
+          @escape="stopLyricEditing()"
+          @advance="saveLyric(true)"
+          @save="saveLyric(false)"
+        />
       </section>
     </section>
   </main>
@@ -1742,7 +1972,7 @@ header span { font-size: 12px; opacity: .75; }
 .toolbar { display: flex; gap: 8px; align-items: center; }
 button, .button { border: 1px solid #c7d1dc; border-radius: 6px; background: white; color: #17324d; padding: 8px 10px; font: inherit; cursor: pointer; }
 .button input { display: none; }
-button.active { border-color: #72aee6; background: #deefff; }
+button.active { border-color: #72aee7; background: #deefff; }
 .content { display: grid; grid-template-columns: 220px minmax(0, 1fr); min-height: calc(100vh - 72px); }
 aside { padding: 20px; border-right: 1px solid #ccd5df; background: #f8fafc; }
 aside h2 { margin: 0 0 16px; font-size: 16px; }
@@ -1767,5 +1997,20 @@ clef-control { display: flex; align-items: center; gap: 8px; }
   background: rgba(0, 123, 255, 0.08);
   box-shadow: 0 0 0 2px rgba(0, 123, 255, 0.12);
   transition: left 120ms ease, top 120ms ease, width 120ms ease, height 120ms ease;
+}
+.lyric-editor {
+  position: absolute;
+  z-index: 30;
+  width: 64px;
+  min-width: 64px;
+  max-width: 64px;
+  box-sizing: border-box;
+  border: 2px solid #007bff;
+  border-radius: 4px;
+  padding: 5px 7px;
+  background: white;
+  color: #172033;
+  font: inherit;
+  box-shadow: 0 4px 12px rgba(23, 50, 77, 0.18);
 }
 </style>
